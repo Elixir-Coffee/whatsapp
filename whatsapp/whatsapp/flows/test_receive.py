@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
+import hashlib
+import hmac
 import json
 import secrets
 from unittest.mock import MagicMock, patch
@@ -15,6 +17,9 @@ from whatsapp.whatsapp.flows.template_fixtures import flow_button, template_doc
 from whatsapp.whatsapp.flows.test_send import FlowSendCase
 from whatsapp.whatsapp.webhook import handler
 
+# The fork refuses every unsigned webhook POST (PR-Foundry/framework#304), so responses are
+# delivered signed, as Meta signs them (PR-Foundry/framework#433).
+SECRET = "flow_response_secret"
 RATING = {"rating": "5", "comment": "Great"}
 LEAD_ANSWERS = {
 	"outcome": "interested",
@@ -31,7 +36,7 @@ class FlowResponseCase(FlowSendCase):
 
 	def setUp(self):
 		super().setUp()
-		frappe.db.set_single_value("WA Settings", "webhook_secret", "")
+		frappe.db.set_single_value("WA Settings", "webhook_secret", SECRET)
 		self.client.send_message.side_effect = lambda payload: {
 			"messages": [{"id": f"wamid.{secrets.token_hex(8)}"}]
 		}
@@ -66,10 +71,13 @@ class FlowResponseCase(FlowSendCase):
 		return frappe.get_doc("WA Message", {"message_id": message["id"]})
 
 	def deliver(self, message: dict) -> None:
-		frappe.local.form_dict = frappe._dict(
-			messages_payload(frappe.db.get_value("WA Account", self.account, "phone_id"), message)
-		)
+		payload = messages_payload(frappe.db.get_value("WA Account", self.account, "phone_id"), message)
+		raw = json.dumps(payload)
+		frappe.local.form_dict = frappe._dict(payload)
 		frappe.local.request = MagicMock(method="POST")
+		frappe.local.request.get_data.return_value = raw
+		digest = hmac.new(SECRET.encode(), raw.encode(), hashlib.sha256).hexdigest()
+		frappe.local.request.headers = {"X-Hub-Signature-256": f"sha256={digest}"}
 		self.addCleanup(
 			lambda: delattr(frappe.local, "request") if hasattr(frappe.local, "request") else None
 		)

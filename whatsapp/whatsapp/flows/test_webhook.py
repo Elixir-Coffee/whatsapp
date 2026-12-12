@@ -61,24 +61,24 @@ class IntegrationTestFlowWebhook(FlowMetaCase):
 			order_by="creation desc",
 		)
 
-	def test_flow_events_are_ignored_with_a_warning_without_a_webhook_secret(self):
+	def test_flow_events_are_refused_and_change_nothing_without_a_webhook_secret(self):
+		# Upstream ignores unsigned Flow events with a warning. The fork refuses every webhook
+		# POST while no secret is set and writes nothing for it (PR-Foundry/framework#304, #433).
 		frappe.db.set_single_value("WA Settings", "webhook_secret", "")
 		self.make_flow("3011")
 		self.meta.add("3012", "Created on Meta", status="DRAFT")
+		logs_before = frappe.db.count("WA Log")
 
-		self.assertEqual(self.deliver(status_change("3011", "PUBLISHED")), "ok")
-		self.deliver(status_change("3012", "DRAFT", old_status=None))
+		with self.assertRaises(frappe.PermissionError):
+			self.deliver(status_change("3011", "PUBLISHED"))
+		with self.assertRaises(frappe.PermissionError):
+			self.deliver(status_change("3012", "DRAFT", old_status=None))
 
 		self.assertEqual(frappe.db.get_value("WA Flow", "3011", "status"), "Draft")
 		self.assertFalse(frappe.db.exists("WA Flow", "3012"))
 		self.notify.assert_not_called()
 		self.meta.client.get_flow.assert_not_called()
-		self.assertEqual(
-			frappe.db.count(
-				"WA Log", {"level": "Warning", "event_type": "Flow", "message": ("like", "%Webhook Secret%")}
-			),
-			2,
-		)
+		self.assertEqual(frappe.db.count("WA Log"), logs_before)
 
 	def test_a_status_change_for_a_flow_id_that_is_not_a_number_is_ignored_with_a_warning(self):
 		self.deliver(status_change("../3013", "DRAFT", old_status=None))
