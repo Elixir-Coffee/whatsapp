@@ -13,9 +13,16 @@ SYSTEM_MANAGER = "_test_wa_log_manager@example.com"
 class IntegrationTestWALog(IntegrationTestCase):
 	def setUp(self):
 		if not frappe.db.exists("User", SYSTEM_MANAGER):
+			# The role goes in with the insert: a host app's User after_insert hook (Drive's
+			# adds a role and saves) re-saves the row, so an insert followed by add_roles()
+			# would save a stale copy and raise TimestampMismatchError.
 			frappe.get_doc(
-				doctype="User", email=SYSTEM_MANAGER, first_name="WA Log Manager", send_welcome_email=0
-			).insert().add_roles("System Manager")
+				doctype="User",
+				email=SYSTEM_MANAGER,
+				first_name="WA Log Manager",
+				send_welcome_email=0,
+				roles=[{"role": "System Manager"}],
+			).insert()
 
 	def test_no_one_can_create_or_edit_a_log(self):
 		name = log("Info", "System", "from code")

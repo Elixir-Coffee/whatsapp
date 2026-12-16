@@ -1272,11 +1272,16 @@ class IntegrationTestAppendActions(IntegrationTestCase):
 		process_append_actions(doc, trigger_on="Incoming")
 
 		self.assertEqual(doc.reference_doctype, "Print Heading")
-		self.assertTrue(
-			frappe.db.exists(
-				"Activity Log", {"subject": self._display_name(profile), "ip_address": "+14155552671"}
-			)
+		# Activity Log rows live in the site's SQLite log database, not in the table
+		# frappe.db.exists() reads, and a rollback does not reach them.
+		logged = frappe.get_all(
+			"Activity Log",
+			filters={"subject": self._display_name(profile), "ip_address": "+14155552671"},
+			pluck="name",
 		)
+		for name in logged:
+			self.addCleanup(frappe.delete_doc, "Activity Log", name, force=True)
+		self.assertTrue(logged)
 
 	def test_outgoing_uses_the_recipient_not_the_business_number(self):
 		from whatsapp.whatsapp.doctype.wa_message.wa_message import process_append_actions

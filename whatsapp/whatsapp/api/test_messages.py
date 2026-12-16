@@ -43,7 +43,12 @@ from whatsapp.whatsapp.doctype.wa_template.wa_template import (
 	sync_from_account,
 )
 
-EXTRA_TEST_RECORD_DEPENDENCIES = ["User"]
+# Not ["User"]: that makes frappe walk User's link graph and import ERPNext's test modules,
+# whose import-time master data collides with the site's own fiscal year and crashes the run.
+# The one user the tests need is created where it is used (the class's rollback removes it).
+EXTRA_TEST_RECORD_DEPENDENCIES = []
+
+PLAIN_USER = "_test_wa_messages_plain@example.com"
 
 
 class WithoutHostAccessGuards:
@@ -1540,6 +1545,14 @@ class IntegrationTestSendMessage(WithoutHostAccessGuards, IntegrationTestCase):
 class IntegrationTestPermissionGates(WithoutHostAccessGuards, IntegrationTestCase):
 	"""A logged-in user with no role must not read logs, send, or reach the account endpoints."""
 
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		if not frappe.db.exists("User", PLAIN_USER):
+			frappe.get_doc(
+				doctype="User", email=PLAIN_USER, first_name="WA Plain", send_welcome_email=0
+			).insert()
+
 	def test_plain_user_is_refused(self):
 		endpoints = [
 			(get_logs, ()),
@@ -1550,7 +1563,7 @@ class IntegrationTestPermissionGates(WithoutHostAccessGuards, IntegrationTestCas
 			(sync_from_account, ("_Test Account",)),
 			(sync_all, ()),
 		]
-		with self.set_user("test1@example.com"):
+		with self.set_user(PLAIN_USER):
 			for endpoint, args in endpoints:
 				with self.subTest(endpoint=endpoint.__name__), self.assertRaises(frappe.PermissionError):
 					endpoint(*args)
@@ -1558,9 +1571,9 @@ class IntegrationTestPermissionGates(WithoutHostAccessGuards, IntegrationTestCas
 	def test_a_readable_reference_authorises_the_send_without_message_create(self):
 		"""Past the gate the send fails on recipient resolution, not on permission."""
 		todo = frappe.get_doc(doctype="ToDo", description="_Test WhatsApp reference").insert()
-		frappe.share.add("ToDo", todo.name, "test1@example.com", read=1)
+		frappe.share.add("ToDo", todo.name, PLAIN_USER, read=1)
 		with (
-			self.set_user("test1@example.com"),
+			self.set_user(PLAIN_USER),
 			patch("whatsapp.whatsapp.api.messages._resolve_to_profile", return_value=None),
 		):
 			with self.assertRaisesRegex(frappe.ValidationError, "Could not resolve recipient"):
